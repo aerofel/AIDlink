@@ -44,6 +44,11 @@ typedef struct {
     // ADBP push framing (ARINC-834 experiment): frame_len 0=full/1=method/2=omit,
     // frame_delim 0=none/1=CRLF/2=LF/3=NUL, frame_prolog_each = XML prolog every frame.
     int      frame_len, frame_delim; bool frame_prolog_each;
+    // unSubscribe reply (FliteDeck reconnect speed, 2026-12-07):
+    // 0 = legacy: errorcode 0 + empty <parameters>
+    // 1 = FOMAX spec (ISI 46.26.00008 §2.6.5): errorcode 0, no <parameters>
+    // 2 = spec, and errorcode 7 (INVALID_PORT) when no subscription matched
+    int      adbp_unsub_mode;
     // Aircraft identity as reported by the live position feed — RAM-only, empty
     // on every boot (never loaded from or saved to NVS): the feed is
     // AUTHORITATIVE and a reboot deliberately forgets what it said.

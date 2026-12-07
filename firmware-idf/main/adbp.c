@@ -292,8 +292,13 @@ static void handle_request(int cs, uint32_t peer_ip) {
                 if (s_subs[i].sock >= 0) close(s_subs[i].sock);
                 memset(&s_subs[i], 0, sizeof s_subs[i]); s_subs[i].sock = -1;
             }
-        if (!removed) logln("[adbp] unSubscribe pport=%ld from %s matched nothing", pport, pip);
-        adbp_wrap_resp(resp, sizeof B->resp, rmethod, 0, "<parameters></parameters>");
+        // Reply shape is selectable (config.h adbp_unsub_mode) to find what
+        // makes FliteDeck re-subscribe at once instead of retrying for ~40 s.
+        int mode = CFG->adbp_unsub_mode;
+        int code = (mode == 2 && !removed) ? 7 : 0;          // 7 = INVALID_PORT
+        if (!removed) logln("[adbp] unSubscribe pport=%ld from %s matched nothing (reply mode %d, code %d)",
+                            pport, pip, mode, code);
+        adbp_wrap_resp(resp, sizeof B->resp, rmethod, code, mode == 0 ? "<parameters></parameters>" : "");
     } else {
         adbp_wrap_resp(resp, sizeof B->resp, "UnknownMethod", 2, "<parameters></parameters>");
     }

@@ -462,6 +462,15 @@ static esp_err_t h_root(httpd_req_t *r) {
     ff_num(r, "Max clients (≤10)", "apMaxClients", c->ap_max_clients, "1");
     ff_num(r, "ADBP TCP port", "adbpPort", c->adbp_port, "1");
     ff_num(r, "EFB DataStreamPort", "dsPort", c->ds_port, "1");
+    {
+        static const char *UNSUB[] = { "legacy (code 0 + empty parameters)",
+                                       "FOMAX spec (code 0, no parameters)",
+                                       "FOMAX spec + code 7 if nothing matched" };
+        chunk(r, "<div class='f'><label>ADBP unSubscribe reply</label><select name='unsubMode'>");
+        for (int i = 0; i < 3; i++)
+            chunkf(r, "<option value='%d'%s>%s</option>", i, c->adbp_unsub_mode == i ? " selected" : "", UNSUB[i]);
+        chunk(r, "</select></div>");
+    }
     ff_tog(r, "NAT to uplink", "napt", c->napt_enable);
     ff_text(r, "Device name", "devName", c->dev_name, "text", false);
     chunk(r, "</div><div class='note'>Default AP = 172.20.1.1 /26, ADBP on 24000 · keep the DHCP pool inside .2–.62 for /26.</div></div>");
@@ -950,6 +959,8 @@ static esp_err_t h_save(httpd_req_t *r) {
     if (fld(body, "idOrig",   v, sizeof v)) { upper_trim(v); strlcpy(c->id_orig,   v, sizeof c->id_orig); }
     if (fld(body, "idDest",   v, sizeof v)) { upper_trim(v); strlcpy(c->id_dest,   v, sizeof c->id_dest); }
     if (fld(body, "adbpPort", v, sizeof v)) c->adbp_port = atoi(v);
+    if (fld(body, "unsubMode", v, sizeof v)) { c->adbp_unsub_mode = atoi(v);
+        if (c->adbp_unsub_mode < 0 || c->adbp_unsub_mode > 2) c->adbp_unsub_mode = 1; }
     if (fld(body, "dsPort", v, sizeof v)) c->ds_port = atoi(v);
     c->napt_enable = fld(body, "napt", v, sizeof v);
     if (fld(body, "devName", v, sizeof v)) strlcpy(c->dev_name, v, sizeof c->dev_name);

@@ -66,6 +66,7 @@ void cfg_load(aidlink_cfg_t *c) {
     strcpy(c->dev_name, "aidlink");
     c->adbp_port = 24000; c->ds_port = 51000;
     c->frame_len = 1; c->frame_delim = 0; c->frame_prolog_each = true;
+    c->adbp_unsub_mode = 1;   // FOMAX-spec unSubscribe reply
     // ac_tail/ac_type start empty: the live feed fills and persists them
     // (ADBP answers NCD and the display stays blank until identity arrives).
     c->ac_tail[0] = 0; c->ac_type[0] = 0;
@@ -115,6 +116,7 @@ void cfg_load(aidlink_cfg_t *c) {
     c->frame_len = get_i32(h, "frame_len", c->frame_len);
     c->frame_delim = get_i32(h, "frame_delim", c->frame_delim);
     c->frame_prolog_each = get_bool(h, "frame_prolog", c->frame_prolog_each);
+    c->adbp_unsub_mode = (int)get_u32(h, "unsub_mode", (uint32_t)c->adbp_unsub_mode);
     // ac_tail/ac_type are deliberately NOT loaded (or saved): identity is
     // RAM-only, empty on every boot, and filled by the live feed. Stored
     // ac_tail/ac_type keys from older firmware are simply ignored.
@@ -201,6 +203,7 @@ static int cfg_save_locked(const aidlink_cfg_t *c) {
     e |= nvs_set_i32(h, "frame_len", c->frame_len);
     e |= nvs_set_i32(h, "frame_delim", c->frame_delim);
     e |= nvs_set_u8(h, "frame_prolog", c->frame_prolog_each ? 1 : 0);
+    e |= nvs_set_u32(h, "unsub_mode", (uint32_t)c->adbp_unsub_mode);
     e |= nvs_set_str(h, "perf_type", c->perf_type);
     e |= nvs_set_u8(h, "winds_en", c->winds_enable ? 1 : 0);
     e |= nvs_set_u8 (h, "gps_en",   c->gps_enable ? 1 : 0);
