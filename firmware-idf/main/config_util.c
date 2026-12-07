@@ -71,6 +71,8 @@ int cfg_validate(const aidlink_cfg_t *c, char *err, size_t cap) {
         n = problem(err, cap, n, "Stale timeout must be 5-60 s");
     if (c->dr_hold_ms > 600000)
         n = problem(err, cap, n, "Dead-reckoning hold must be 0-600 s");
+    if (c->scr_sleep_min > 240)
+        n = problem(err, cap, n, "Screen sleep must be 0-240 min (0 = always on)");
     if (!c->dev_name[0]) n = problem(err, cap, n, "Device name is empty");
     if (c->auth_enable && !c->auth_user[0]) n = problem(err, cap, n, "Login user is empty");
     return n;

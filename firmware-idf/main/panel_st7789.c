@@ -8,6 +8,8 @@
 #if CONFIG_IDF_TARGET_ESP32S3
 
 #include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_vendor.h"
 #include "esp_lcd_panel_ops.h"
@@ -16,6 +18,7 @@
 #include "log.h"
 
 static const char *TAG = "panel.st7789";
+static esp_lcd_panel_handle_t s_panel;   // kept for screen sleep
 #define DLOG(fmt, ...) do { ESP_LOGI(TAG, fmt, ##__VA_ARGS__); \
                             logln("[disp] " fmt, ##__VA_ARGS__); } while (0)
 
@@ -102,6 +105,7 @@ static bool st7789_init(lvgl_port_display_cfg_t *cfg)
     esp_lcd_panel_set_gap(panel, 0, LCD_GAP_Y);
     e = esp_lcd_panel_disp_on_off(panel, true);
     DLOG("disp_on: %s", esp_err_to_name(e));
+    s_panel = panel;
 
     *cfg = (lvgl_port_display_cfg_t){
         .io_handle = io,
@@ -118,6 +122,24 @@ static bool st7789_init(lvgl_port_display_cfg_t *cfg)
         .flags = { .buff_dma = true, .swap_bytes = true },
     };
     return true;
+}
+
+// Screen sleep (power saving): backlight off, then DISPOFF + SLPIN; the panel
+// keeps its RAM and still accepts writes, so a frame rendered just before
+// waking is what lights up. SLPOUT needs 120 ms before the panel is stable.
+static void st7789_sleep(bool asleep)
+{
+    if (!s_panel) return;
+    if (asleep) {
+        gpio_set_level(PIN_BL, 0);
+        esp_lcd_panel_disp_on_off(s_panel, false);
+        esp_lcd_panel_disp_sleep(s_panel, true);
+    } else {
+        esp_lcd_panel_disp_sleep(s_panel, false);
+        vTaskDelay(pdMS_TO_TICKS(120));
+        esp_lcd_panel_disp_on_off(s_panel, true);
+        gpio_set_level(PIN_BL, 1);
+    }
 }
 
 static void st7789_ready(void)
@@ -143,6 +165,7 @@ const panel_drv_t panel_st7789 = {
     .init = st7789_init,
     .ready = st7789_ready,
     .off = st7789_off,
+    .sleep = st7789_sleep,
 };
 
 #endif // CONFIG_IDF_TARGET_ESP32S3

@@ -80,6 +80,7 @@ void cfg_load(aidlink_cfg_t *c) {
     c->poll_ms = 1000; c->stale_ms = 30000;   // default 1 s poll; 30 s stale —
     // the live cabin Wi-Fi drops fetch bursts >15 s, which NCD-blipped the feed
     c->dr_hold_ms = 300000;   // 5 min dead-reckoning hold after stale (spec 2026-08-13)
+    c->scr_sleep_min = 5;     // screen sleeps after 5 min untouched
     c->auth_enable = true; strcpy(c->auth_user, "admin");
 
     nvs_handle_t h;
@@ -137,6 +138,7 @@ void cfg_load(aidlink_cfg_t *c) {
     c->sim_gs = get_dbl(h, "sim_gs", c->sim_gs);
     c->sim_alt = get_dbl(h, "sim_alt", c->sim_alt);
     c->log_enable = get_bool(h, "log_enable", c->log_enable);
+    c->scr_sleep_min = get_u32(h, "scr_sleep_min", c->scr_sleep_min);
     c->auth_enable = get_bool(h, "auth_enable", c->auth_enable);
     get_str(h, "auth_user", c->auth_user, sizeof c->auth_user);
     get_str(h, "auth_hash", c->auth_hash, sizeof c->auth_hash);
@@ -219,6 +221,7 @@ static int cfg_save_locked(const aidlink_cfg_t *c) {
     e |= nvs_set_blob(h, "sim_gs", &c->sim_gs, sizeof(double));
     e |= nvs_set_blob(h, "sim_alt", &c->sim_alt, sizeof(double));
     e |= nvs_set_u8(h, "log_enable", c->log_enable ? 1 : 0);
+    e |= nvs_set_u32(h, "scr_sleep_min", c->scr_sleep_min);
     e |= nvs_set_u8(h, "auth_enable", c->auth_enable ? 1 : 0);
     e |= nvs_set_str(h, "auth_user", c->auth_user);
     e |= nvs_set_str(h, "auth_hash", c->auth_hash);

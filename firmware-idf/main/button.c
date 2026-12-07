@@ -5,6 +5,7 @@
 #include "gps.h"
 #include "touch.h"
 #include "power.h"
+#include "display.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -77,6 +78,8 @@ static void power_key(int ppin, uint32_t t) {
         if (stable == 0) {                       // pressed
             pressed_at = t;
             stage = 0;
+            display_touch();                     // wake the screen, keep acting:
+                                                 // the hold overlays need it lit
         } else if (!armed) {                     // first release since boot
             armed = true;
         } else if (stage == 2) {
@@ -109,6 +112,7 @@ static void button_task(void *arg) {
     uint32_t last_change = 0;
     uint32_t pressed_at = 0;
     bool     long_fired = false;
+    bool     waking = false;     // this press only woke the screen: no tap/long
 
     for (;;) {
         if (ppin >= 0) power_key(ppin, now_ms());
@@ -124,14 +128,16 @@ static void button_task(void *arg) {
             if (stable == 0) {                       // pressed
                 pressed_at = t;
                 long_fired = false;
+                waking = display_touch();
             } else {                                 // released
-                if (!long_fired && (t - pressed_at) < LONG_MS) on_short_tap();
+                if (!waking && !long_fired && (t - pressed_at) < LONG_MS) on_short_tap();
+                waking = false;
             }
         }
 
         // Fire the long press while the key is still down, so the confirmation
         // appears under the finger rather than after letting go.
-        if (stable == 0 && !long_fired && (t - pressed_at) >= LONG_MS) {
+        if (stable == 0 && !waking && !long_fired && (t - pressed_at) >= LONG_MS) {
             long_fired = true;
             on_long_press();
         }

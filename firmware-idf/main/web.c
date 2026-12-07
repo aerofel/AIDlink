@@ -25,6 +25,7 @@
 #include "board.h"
 #include "touch.h"
 #include "battery.h"
+#include "display.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -544,6 +545,15 @@ static esp_err_t h_root(httpd_req_t *r) {
         }
     }
 
+    // 🖥 Onboard screen — only on boards whose panel can sleep.
+    if (display_can_sleep()) {
+        chunk(r, "<div class='card'><h2>🖥 Screen</h2><div class='grid'>");
+        ff_num(r, "Screen sleep after (min)", "scrSleep", c->scr_sleep_min, "1");
+        chunk(r, "</div><div class='note'>Backlight off and panel asleep after this many "
+                 "minutes without a touch or key press, to save battery in flight. "
+                 "A touch wakes it (that touch does nothing else). 0 = always on, max 240.</div></div>");
+    }
+
     // 🪪 Aircraft identity fallback — shown on every board: a feed that omits the
     // route benefits from this just as much as a GNSS-only unit does.
     {
@@ -915,6 +925,7 @@ static esp_err_t h_save(httpd_req_t *r) {
     if (fld(body, "pollMs", v, sizeof v)) c->poll_ms = strtoul(v, 0, 10);
     if (fld(body, "staleMs", v, sizeof v)) c->stale_ms = strtoul(v, 0, 10);
     if (fld(body, "drHoldMs", v, sizeof v)) c->dr_hold_ms = strtoul(v, 0, 10);
+    if (fld(body, "scrSleep", v, sizeof v)) c->scr_sleep_min = strtoul(v, 0, 10);
     c->sim_enable = fld(body, "simEnable", v, sizeof v);
     if (fld(body, "simLat", v, sizeof v)) c->sim_lat = atof(v);
     if (fld(body, "simLon", v, sizeof v)) c->sim_lon = atof(v);

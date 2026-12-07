@@ -33,6 +33,11 @@ typedef struct panel_drv_s {
     void (*ready)(void);
     // Optional: dark and unpowered before deep sleep, kept so through it.
     void (*off)(void);
+    // Optional: screen sleep while running. asleep=true: backlight off, panel
+    // in sleep mode (RAM kept, still writable). asleep=false: panel awake,
+    // backlight on. Call under the LVGL lock (it shares the bus with flushes).
+    // Boards without it never sleep the screen.
+    void (*sleep)(bool asleep);
 } panel_drv_t;
 
 typedef struct layout_drv_s {

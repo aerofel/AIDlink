@@ -75,6 +75,10 @@ typedef struct {
     double   sim_lat, sim_lon, sim_trk, sim_gs, sim_alt;
     // --- logging ---
     bool     log_enable;
+    // --- onboard screen ---
+    // Backlight off and panel asleep after this many minutes without a touch
+    // or key press (power saving in flight); any touch wakes it. 0 = always on.
+    uint32_t scr_sleep_min;
     // --- auth (settings-page login; salted SHA-256, no plaintext) ---
     bool     auth_enable;
     char     auth_user[24];

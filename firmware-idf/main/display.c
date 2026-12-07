@@ -27,6 +27,7 @@
 #include "log.h"
 #include "supervisor.h"
 #include "battery.h"
+#include "esp_timer.h"
 
 static const char *TAG = "disp";
 
@@ -37,6 +38,63 @@ static const char *TAG = "disp";
                             logln("[disp] " fmt, ##__VA_ARGS__); } while (0)
 
 static const layout_drv_t *LAYOUT;
+static const panel_drv_t  *PANEL;
+static const aidlink_cfg_t *DCFG;
+
+// Screen sleep. The button task reports every press through display_touch();
+// this task alone switches the panel (under the LVGL lock).
+static volatile uint32_t s_last_input_ms;
+static volatile bool     s_asleep;
+static volatile bool     s_wake_req;
+
+static uint32_t ms_now(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+bool display_touch(void)
+{
+    s_last_input_ms = ms_now();
+    if (!s_asleep) return false;
+    s_wake_req = true;
+    return true;
+}
+
+bool display_can_sleep(void) { return PANEL && PANEL->sleep; }
+
+// Returns true while the screen is asleep (skip rendering).
+static bool screen_sleep_step(void)
+{
+    if (!PANEL || !PANEL->sleep) return false;
+    uint32_t idle_ms = DCFG ? DCFG->scr_sleep_min * 60000u : 0;
+    if (s_asleep) {
+        if (!s_wake_req && idle_ms) return true;     // stay dark
+        // Wake: render a fresh frame into panel RAM first, so the stale one
+        // from before sleep never lights up, then let LVGL flush it.
+        s_wake_req = false;
+        if (lvgl_port_lock(100)) {
+            flightview_t v; flightview_build(&v); LAYOUT->render(&v);
+            fv_status_t st; flightview_status(&st); LAYOUT->status(&st);
+            lvgl_port_unlock();
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+        if (lvgl_port_lock(500)) {
+            PANEL->sleep(false);
+            lvgl_port_unlock();
+        }
+        s_asleep = false;
+        s_last_input_ms = ms_now();
+        logln("[disp] screen wake");
+        return false;
+    }
+    if (idle_ms && (uint32_t)(ms_now() - s_last_input_ms) >= idle_ms) {
+        if (lvgl_port_lock(100)) {
+            PANEL->sleep(true);
+            lvgl_port_unlock();
+            s_asleep = true;
+            logln("[disp] screen sleep after %lu min idle", (unsigned long)DCFG->scr_sleep_min);
+            return true;
+        }
+    }
+    return false;
+}
 
 static void display_task(void *arg)
 {
@@ -56,6 +114,12 @@ static void display_task(void *arg)
     sup_watch(SUP_DISPLAY, 30000);
     for (int tick = 0;; tick++) {
         battery_poll();      // outside the LVGL lock: it may log
+        if (screen_sleep_step()) {
+            // Dark: nothing to draw, but the supervisor must still see us alive.
+            sup_beat(SUP_DISPLAY);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
         if (lvgl_port_lock(100)) {
             lockfail = 0;
             sup_beat(SUP_DISPLAY);
@@ -101,6 +165,7 @@ void display_start(const aidlink_cfg_t *cfg)
          b->layout ? b->layout->name : "none");
     if (!b->panel || !b->layout) return;
     LAYOUT = b->layout;
+    DCFG = cfg;
 
     flightview_init(cfg);
 
@@ -127,6 +192,8 @@ void display_start(const aidlink_cfg_t *cfg)
     }
     vTaskDelay(pdMS_TO_TICKS(120));
     if (b->panel->ready) b->panel->ready();
+    s_last_input_ms = ms_now();
+    PANEL = b->panel;              // screen sleep armed only once the panel is up
 
     // 4 KB stack: the render path walks the theoretical-profile estimator
     // (deep double math + gmtime/snprintf); 3 KB panicked once the first valid
@@ -137,4 +204,6 @@ void display_start(const aidlink_cfg_t *cfg)
 #else   // targets without the LCD peripheral (classic ESP32)
 void display_start(const aidlink_cfg_t *cfg) { (void)cfg; }
 void display_off(void) {}
+bool display_touch(void) { return false; }
+bool display_can_sleep(void) { return false; }
 #endif

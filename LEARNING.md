@@ -1901,3 +1901,11 @@ Repo hygiene: the `Desktop/AIDlink` path is **iCloud-synced**, which spawns
 - It does not fit AIDlink's core path. The ADBP position feed comes from the on-board Viasat server (61–170 ms), not over the satellite, and the ESP32 cannot run it.
 - Ideas worth borrowing: TCP MSS clamping at about 1280 in NAPT (PMTUD is broken behind NAPT here), and its decaying-byte load metric as a model for per-client fairness, since one heavy client starves the rest.
 - A laptop running satmux behind AIDlink would become exactly that heavy client. It cannot beat the per-device 368 kbit/s shaper either, because the whole AID counts as one device.
+
+## 2026-12-07 — Flight "hangs" review + screen sleep
+- **Simulator at `speed_multiplier 10` locks the fix gate.** ~2.9 NM per 2 s ≈ 5000 kt > `FG_MAX_KT` 1200, so every fix becomes a new "unconfirmed jump" candidate, the gate never accepts, the source drops to `none` after `stale_ms`, and the screen greys (route shown, details gone). Looks like a hang; polling is fine (`ok=58`). Run the sim at 1x (≤ ~2x at cruise GS) or the gate behaves exactly as designed against it.
+- **The `/coredump` download is the raw partition** (header + ELF): decode with `esp-coredump info_corefile -t raw`. The firmware never erases it, so `[boot] core dump stored` repeats on every boot for an old crash. Check the ELF SHA in the dump before chasing it (`strings` shows `ESP_PANIC_DETAILS`).
+- Last-flight log (5 h, ACI501): no uptime gaps > 75 s, no panic, internal-heap low-water 20 KB, no alloc failures — the box did not stall. But **no `[adbp] subscribe` at all** in the flight although the EFB iPad was associated the whole time: FliteDeck was not taking position from AIDlink's ADBP in that flight.
+- Uplink dropped every ~30 min (reason 1, ~8 s) and once moved ch 1 -> 11, which kicked every cockpit client (single radio: the AP follows the STA channel).
+- **Screen sleep** (`scr_sleep_min`, default 5, 0 = off): `panel_drv_t.sleep` hook; ST7789 = BL off + DISPOFF + SLPIN (RAM stays writable, so render a fresh frame before SLPOUT; SLPOUT needs 120 ms). Keep `sup_beat(SUP_DISPLAY)` while dark or the 30 s supervisor reboots the board. The waking touch is swallowed (no tap / long-press).
+- Host tests: `cmake` is not on PATH outside the IDF env; the README's `clang` lines are the host-test runner.
