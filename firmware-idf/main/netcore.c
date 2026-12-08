@@ -39,6 +39,7 @@ static uint8_t s_sta_ip[4];
 static bool s_have_ssid;          // an uplink SSID is configured
 static volatile bool s_no_reconnect;   // suppress auto-reconnect (during a scan)
 static volatile bool s_scanning;       // a Wi-Fi scan is in progress
+static volatile bool s_roam_scan;      // a roaming scan (netcore roam_check) is in progress
 static void sta_connect(const char *why);   // reconnect watchdog section below
 
 esp_netif_t *netcore_sta_netif(void) { return s_sta; }
@@ -146,6 +147,8 @@ bool netcore_sta_ipinfo(char *ip, char *gw, char *mask, char *dns) {
 // so AP clients see a short stall either way.
 int netcore_scan(wifi_ap_record_t *recs, uint16_t max, uint16_t *count) {
     *count = 0;
+    // A roam scan in flight would make ours fail as busy: let it finish.
+    for (int i = 0; i < 30 && s_roam_scan; i++) vTaskDelay(pdMS_TO_TICKS(100));
     s_scanning = true;
     bool was_up = s_sta_up;
     if (!was_up) {
@@ -346,8 +349,83 @@ static void wd_restart_task(void *arg) {
     vTaskDelete(NULL);
 }
 
+// Roaming (2026-12-09). A cabin has several APs under one SSID, and the STA
+// picks the strongest only when it connects: from a seat or galley far from
+// that AP it then stays on it at -79..-88 dBm for the whole flight, with feed
+// polls taking 6-8 s. When the link stays weak, scan for the same SSID on the
+// other APs; if one is clearly stronger, drop and reconnect. The connect scan
+// sorts by signal (sort_method below), so the driver lands on the better AP
+// without a BSSID lock that could strand us if that AP goes away.
+#define ROAM_RSSI_DBM    (-78)   // weak below this ...
+#define ROAM_WEAK_TICKS  2       // ... for this many 10 s watchdog ticks (20 s)
+#define ROAM_MARGIN_DB   8       // a candidate must beat the current AP by this
+#define ROAM_COOLDOWN_S  120     // between roam scans (each costs ~1 s off-channel)
+static int      s_roam_weak;                 // consecutive weak ticks
+static uint32_t s_roam_last_ms;              // last roam scan started
+static int8_t   s_roam_cur_rssi;
+static uint8_t  s_roam_cur_bssid[6];
+static uint8_t  s_roam_ssid[33];             // outlives the non-blocking scan
+
+static void roam_check(void) {
+    if (!s_have_ssid || s_no_reconnect || s_scanning || s_roam_scan) return;
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+    if (ap.rssi >= ROAM_RSSI_DBM) { s_roam_weak = 0; return; }
+    if (++s_roam_weak < ROAM_WEAK_TICKS) return;
+    uint32_t now = ms_now();
+    if (s_roam_last_ms && now - s_roam_last_ms < ROAM_COOLDOWN_S * 1000u) return;
+    wifi_config_t cfg;
+    if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK) return;
+    s_roam_last_ms = now;
+    s_roam_cur_rssi = ap.rssi;
+    memcpy(s_roam_cur_bssid, ap.bssid, sizeof s_roam_cur_bssid);
+    memcpy(s_roam_ssid, cfg.sta.ssid, sizeof cfg.sta.ssid);
+    s_roam_ssid[32] = 0;
+    // Same SSID only, short active dwell, back to the home channel between
+    // channels: the AP clients (EFB) see short stalls, not a 2 s blackout.
+    wifi_scan_config_t sc = {
+        .ssid = s_roam_ssid,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+        .scan_time.active = { .min = 30, .max = 60 },
+    };
+    s_roam_scan = true;
+    esp_err_t e = esp_wifi_scan_start(&sc, false);
+    if (e != ESP_OK) {
+        s_roam_scan = false;
+        logln("[sta] roam scan refused: %s", esp_err_to_name(e));
+        return;
+    }
+    logln("[sta] weak uplink %d dBm ch %u for %ds: scanning for a stronger AP",
+          ap.rssi, ap.primary, ROAM_WEAK_TICKS * 10);
+}
+
+static void roam_scan_done(void) {
+    s_roam_scan = false;
+    wifi_ap_record_t r;
+    int best = -127, seen = 0;
+    uint8_t bb[6] = {0}, bch = 0;
+    while (esp_wifi_scan_get_ap_record(&r) == ESP_OK) {   // one at a time: small stack
+        seen++;
+        if (!memcmp(r.bssid, s_roam_cur_bssid, sizeof r.bssid)) continue;
+        if (r.rssi > best) { best = r.rssi; memcpy(bb, r.bssid, sizeof bb); bch = r.primary; }
+    }
+    esp_wifi_clear_ap_list();
+    if (!s_sta_up || s_no_reconnect) return;
+    if (best < s_roam_cur_rssi + ROAM_MARGIN_DB) {
+        logln("[sta] roam: no stronger AP (%d heard, best other %d dBm vs %d now)",
+              seen, seen > 1 ? best : 0, s_roam_cur_rssi);
+        return;
+    }
+    logln("[sta] roam: %02x:%02x:%02x:%02x:%02x:%02x ch %u at %d dBm vs %d now, reconnecting",
+          bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], bch, best, s_roam_cur_rssi);
+    s_roam_weak = 0;
+    s_retry_i = 0;
+    esp_wifi_disconnect();   // DISCONNECTED -> retry chain -> connect sorts by signal
+}
+
 static void wd_cb(void *arg) {
-    if (!s_have_ssid || s_no_reconnect || s_scanning || s_sta_up) return;
+    if (s_sta_up) { roam_check(); return; }
+    if (!s_have_ssid || s_no_reconnect || s_scanning) return;
     uint32_t now = ms_now();
     if (!s_down_ms) s_down_ms = now;
     uint32_t down_s = (now - s_down_ms) / 1000;
@@ -409,6 +487,8 @@ static void wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data) {
                                esp_timer_start_once(s_retry_tmr, (uint64_t)RETRY_S[i] * 1000000ULL); }
             else sta_connect("event");
         }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        if (s_roam_scan) roam_scan_done();   // the portal's scan reads its own results
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
         wifi_event_ap_staconnected_t *e = data;
         logln("AP client joined %02X:%02X:%02X:%02X:%02X:%02X",
@@ -610,6 +690,14 @@ esp_netif_t *netcore_start(const aidlink_cfg_t *c) {
 #else
     configure_dhcp(s_ap, c);
 #endif
+
+    // 20 MHz channels on both sides. A 40 MHz channel in 2.4 GHz overlaps a
+    // second one, and a cabin is full of other networks and phones: 20 MHz
+    // holds up better at low signal, and the feed and ADBP traffic are a few
+    // kB/s, so the extra width buys nothing here.
+    esp_err_t bw_sta = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    esp_err_t bw_ap  = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+    logln("[net] bandwidth HT20: sta %s, ap %s", esp_err_to_name(bw_sta), esp_err_to_name(bw_ap));
 
     ESP_ERROR_CHECK(esp_wifi_start());
     // A router must not doze: the IDF default (WIFI_PS_MIN_MODEM) lets the STA

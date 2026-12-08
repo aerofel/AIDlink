@@ -5,6 +5,7 @@
 // On a battery the ESP32 is wired straight to the cell (no load switch), so
 // "off" is deep sleep with everything else unpowered; a side button wakes it.
 #pragma once
+#include <stdint.h>
 
 // Clean USB detach, then reboot. Never returns.
 void power_restart(const char *why);
@@ -13,3 +14,6 @@ void power_restart(const char *why);
 // wake is level-triggered, so a held key would wake the board at once.
 // Never returns.
 void power_off(const char *why);
+// Same, and also wake by itself after wake_s seconds (0 = buttons only): the
+// empty-battery shutdown uses it to notice USB power coming back.
+void power_off_timed(const char *why, uint32_t wake_s);

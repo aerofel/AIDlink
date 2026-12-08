@@ -74,6 +74,8 @@ void app_main(void) {
     }
     auth_init();
 
+    battery_start();       // Li-ion gauge ADC (boards with a sense pin)
+    battery_boot_guard();  // empty cell on battery: back to sleep before Wi-Fi
     netcore_start(&cfg);
     usb_ncm_start(&cfg);   // USB-NCM cable networking (no-op without native USB)
     web_start(&cfg);
@@ -83,6 +85,5 @@ void app_main(void) {
     poller_start(&cfg);    // position source poller + emulator
     services_start(&cfg);  // mDNS: <dev_name>.local + service advertisement
     statusled_start();     // onboard RGB status LED (boards that have one)
-    battery_start();       // Li-ion gauge ADC (boards with a sense pin)
     display_start(&cfg);   // onboard flight display (boards that have one)
 }

@@ -24,6 +24,10 @@ typedef struct {
 
 // Set up the ADC. Safe to call on any board.
 void battery_start(void);
+// Right after battery_start(), before Wi-Fi and the display: on battery with
+// an empty cell, power off again (timed re-check) instead of browning out.
+// Returns only when the board may boot.
+void battery_boot_guard(void);
 // Take one reading. Call every ~100 ms from ONE task (the display task does).
 void battery_poll(void);
 // Latest display state, from any task.

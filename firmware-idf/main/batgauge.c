@@ -25,10 +25,14 @@
 #define PCT_HYST           8       // recovery the draining gauge may step up
 
 static const struct { int16_t mv, pct; } CURVE[] = {
-    // 1S LiPo under this board's ~100-150 mA load, coarse but monotonic
-    {3400, 0}, {3500, 2}, {3580, 4}, {3640, 7}, {3680, 11}, {3710, 16},
-    {3740, 22}, {3760, 28}, {3780, 36}, {3800, 44}, {3830, 52}, {3870, 60},
-    {3910, 68}, {3960, 76}, {4020, 84}, {4100, 92}, {4170, 100},
+    // 1S LiPo on this board, coarse but monotonic. Below 3830 mV it is the
+    // measured discharge of 2026-12-08 (Board 6, Wi-Fi up, screen asleep,
+    // ~9.3 h from 3830 mV to 3300 mV), scaled so 0 % is BAT_EMPTY_MV where the
+    // firmware switches itself off. The old table hit 0 % at 3418 mV with a
+    // quarter of the runtime still left. Above 3830 mV: the original estimate.
+    {3300, 0}, {3350, 4}, {3400, 8}, {3450, 12}, {3500, 16}, {3550, 21},
+    {3600, 26}, {3650, 30}, {3700, 34}, {3760, 40}, {3800, 48}, {3830, 52},
+    {3870, 60}, {3910, 68}, {3960, 76}, {4020, 84}, {4100, 92}, {4170, 100},
 };
 #define NCURVE (int)(sizeof CURVE / sizeof CURVE[0])
 

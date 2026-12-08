@@ -50,6 +50,10 @@ typedef struct {
     // Power key, -1 = none: hold 1 s and release = restart, hold 3 s = power
     // off (deep sleep). Must be an RTC GPIO, since it also wakes the board.
     int         pwr_btn_gpio;
+    // Board power-rail enable (T-Display-S3: GPIO15 feeds the LCD and, on
+    // battery, the sense divider), -1 = none. battery.c raises it for the
+    // boot-time cell check, before the display driver takes it over.
+    int         pwr_en_gpio;
 } board_t;
 
 // Identify the board from the eFuse base MAC. Never NULL; cached after the

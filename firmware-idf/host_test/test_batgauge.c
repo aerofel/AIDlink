@@ -33,7 +33,7 @@ int main(void) {
         int p = batgauge_pct10_from_mv(mv); assert(p >= last); last = p;
         assert(batgauge_pct_from_mv(mv) == (p + 5) / 10);
     }
-    assert(batgauge_pct_from_mv(3740) == 22 && batgauge_pct_from_mv(3680) == 11);
+    assert(batgauge_pct_from_mv(3740) == 38 && batgauge_pct_from_mv(3680) == 32);
 
     // USB, battery or not: the rail says USB and never yields a percentage
     batgauge_init(&g); t = 0;
@@ -76,7 +76,7 @@ int main(void) {
         g_level -= 3; run(&g, 10, cell_wifi, false, &t);
         assert(g.state == BATG_ON_BATTERY && g.pct <= last); last = g.pct;
     }
-    assert(last < 20);
+    assert(last >= 30 && last <= 40);           // ~3.72 V on the 2026-12-08 curve
     printf("drained to %d mV: %d%%\n", batgauge_cell_mv(&g), last);
 
     // plug in: USB within a couple of seconds, percentage withdrawn
@@ -94,6 +94,15 @@ int main(void) {
     // one disturbed window does not blank a steady gauge
     for (int i = 0; i < 10; i++, t++) batgauge_sample(&g, (i & 1) ? 4300 : 3900, false);
     assert(g.state == BATG_ON_BATTERY);
+
+    // boot guard: USB and a healthy cell boot, an empty one does not; a
+    // brownout raises the bar; an unpowered sense rail never locks us out
+    assert(!batgauge_boot_too_low(4700, false) && !batgauge_boot_too_low(4700, true));
+    assert(!batgauge_boot_too_low(3700, false) && !batgauge_boot_too_low(3650, true));
+    assert(batgauge_boot_too_low(3300, false) && batgauge_boot_too_low(2800, false));
+    assert(!batgauge_boot_too_low(3500, false) && batgauge_boot_too_low(3500, true));
+    assert(!batgauge_boot_too_low(0, true) && !batgauge_boot_too_low(1500, false));
+    assert(batgauge_pct_from_mv(BAT_EMPTY_MV) == 0);
 
     puts("batgauge: all tests passed");
     return 0;

@@ -456,7 +456,14 @@ static void push_subs(void) {
         }
         else { if (dl) send(su->sock, delim, dl, 0); su->push_count++; s_push_seq++; su->last_ok_ms = now; }
 
-        su->last_push_ms = now; su->last_fix_seen = cur_fix; su->last_state = st;
+        // Periodic cadence on a fixed grid: stepping from the scheduled slot,
+        // not from 'now', keeps the mean at exactly period_ms (from 'now' every
+        // push inherited up to one loop tick of lateness: ~1.05 s at 1000 ms).
+        // Resync after a stall; a state-edge push off the grid leaves it alone.
+        uint32_t since = now - su->last_push_ms;
+        if (su->on_event || since >= 2 * su->period_ms) su->last_push_ms = now;
+        else if (since >= su->period_ms)                su->last_push_ms += su->period_ms;
+        su->last_fix_seen = cur_fix; su->last_state = st;
     }
 }
 
@@ -478,7 +485,7 @@ static void adbp_task(void *arg) {
     for (;;) {
         sup_beat(SUP_ADBP);
         fd_set r; FD_ZERO(&r); FD_SET(ls, &r);
-        struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };   // 200 ms -> ~5 Hz push cadence
+        struct timeval tv = { .tv_sec = 0, .tv_usec = 50000 };    // 50 ms tick: push jitter <= 50 ms
         if (select(ls + 1, &r, NULL, NULL, &tv) > 0 && FD_ISSET(ls, &r)) {
             struct sockaddr_in ca; socklen_t cl = sizeof ca;
             int cs = accept(ls, (struct sockaddr *)&ca, &cl);

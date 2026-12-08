@@ -20,6 +20,11 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "tusb.h"
+#include "driver/gpio.h"
+#include "esp_sleep.h"
+#include "freertos/task.h"
+#include "power.h"
+#include <stdio.h>
 
 static const char *TAG = "bat";
 #define NVS_NS "battery"
@@ -35,6 +40,7 @@ static batstats_t s_st;
 static bool s_cold;             // this boot was a power-on reset
 static int  s_ticks;
 static int64_t s_rate_saved_t;
+static int  s_low_s;            // consecutive seconds below BAT_EMPTY_MV
 
 // shared: written by the polling task / portal, read by everyone
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -98,6 +104,41 @@ void battery_start(void)
 
 bool battery_supported(void) { return s_ok; }
 
+void battery_boot_guard(void)
+{
+    if (!s_ok) return;
+    // The sense divider is only fed while the board rail is enabled; the
+    // display driver raises it later anyway, and a power-off latches it low.
+    int en = board_get()->pwr_en_gpio;
+    if (en >= 0) {
+        gpio_hold_dis(en);
+        gpio_set_direction(en, GPIO_MODE_OUTPUT);
+        gpio_set_level(en, 1);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    int16_t v[16]; int n = 0;
+    for (int i = 0; i < 16; i++) {
+        int raw, pin_mv;
+        if (adc_oneshot_read(s_adc, s_chan, &raw) == ESP_OK &&
+            adc_cali_raw_to_voltage(s_cali, raw, &pin_mv) == ESP_OK)
+            v[n++] = (int16_t)(pin_mv * 2);                 // 100k/100k divider
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (!n) return;
+    for (int i = 1; i < n; i++) {                           // median of n
+        int16_t x = v[i]; int j = i - 1;
+        while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; }
+        v[j + 1] = x;
+    }
+    int mv = v[n / 2];
+    bool brownout = esp_reset_reason() == ESP_RST_BROWNOUT;
+    if (!batgauge_boot_too_low(mv, brownout)) return;
+    char why[64];
+    snprintf(why, sizeof why, "battery empty at boot: %d mV%s", mv,
+             brownout ? " after a brownout" : "");
+    power_off_timed(why, BAT_RECHECK_S);
+}
+
 static void set_seen(bool v, const char *why)
 {
     portENTER_CRITICAL(&s_mux);
@@ -126,6 +167,19 @@ static void second_tick(void)
     portENTER_CRITICAL(&s_mux);
     cap = s_cap; pph10 = s_pph10; seen = s_seen;
     portEXIT_CRITICAL(&s_mux);
+
+    // Empty cell: switch off cleanly (timed re-check for USB) rather than run
+    // on into brownout resets that drain it further.
+    int cell = batgauge_cell_mv(&s_g);
+    if (st == BATG_ON_BATTERY && cell > 0 && cell < BAT_EMPTY_MV) {
+        if (++s_low_s == BAT_EMPTY_S) {
+            char why[48];
+            snprintf(why, sizeof why, "battery empty: %d mV", cell);
+            power_off_timed(why, BAT_RECHECK_S);
+        }
+    } else {
+        s_low_s = 0;
+    }
 
     batstats_out_t so;
     batstats_tick(&s_st, now, st, batgauge_cell_mv(&s_g), s_g.med_mv, cap, pph10, &so);
@@ -222,6 +276,7 @@ void battery_forget(void)
 #else   // classic ESP32: no board declares a sense pin
 void battery_start(void) {}
 void battery_poll(void) {}
+void battery_boot_guard(void) {}
 bool battery_supported(void) { return false; }
 void battery_get(battery_t *out) { memset(out, 0, sizeof *out); out->pct = -1; }
 void battery_info(battery_info_t *out) { memset(out, 0, sizeof *out); }

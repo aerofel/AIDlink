@@ -24,7 +24,9 @@ void power_restart(const char *why)
     esp_restart();
 }
 
-void power_off(const char *why)
+void power_off(const char *why) { power_off_timed(why, 0); }
+
+void power_off_timed(const char *why, uint32_t wake_s)
 {
     logln("[pwr] power off (%s)", why);
     vTaskDelay(pdMS_TO_TICKS(150));
@@ -50,6 +52,7 @@ void power_off(const char *why)
         esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
         esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
     }
+    if (wake_s) esp_sleep_enable_timer_wakeup((uint64_t)wake_s * 1000000ULL);
     esp_deep_sleep_start();
 #else
     esp_restart();                       // no board without a power key gets here
