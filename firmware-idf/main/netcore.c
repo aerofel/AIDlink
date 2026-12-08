@@ -667,6 +667,12 @@ esp_netif_t *netcore_start(const aidlink_cfg_t *c) {
     // seen in flight); scan them all and take the strongest.
     sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     sta.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    // 802.11k/v (2026-12-09): let a managed cabin network steer us. With k the
+    // AP can ask for neighbour reports, with v it can send a BSS transition
+    // request naming a better AP, and the supplicant moves there. Networks
+    // without them ignore the flags. Complements the RSSI roam in wd_cb().
+    sta.sta.rm_enabled = 1;
+    sta.sta.btm_enabled = 1;
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
 
     // AP config

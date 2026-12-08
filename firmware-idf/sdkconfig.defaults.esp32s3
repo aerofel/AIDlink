@@ -102,3 +102,9 @@ CONFIG_LV_MEM_SIZE_KILOBYTES=0
 # the 09-19 guarantee and still works on a board that booted without PSRAM.
 # Verify it landed: grep 'MBEDTLS_CUSTOM_MEM_ALLOC 1' build/config/sdkconfig.h
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
+
+# 2026-12-09 Wi-Fi in flight: 802.11k/v so a managed cabin network can steer the
+# STA to a better AP (rm_enabled/btm_enabled in netcore.c), and a 1 s initial
+# TCP retransmit (was 1.5 s) so a lost SYN on a weak link costs less.
+CONFIG_ESP_WIFI_11KV_SUPPORT=y
+CONFIG_LWIP_TCP_RTO_TIME=1000

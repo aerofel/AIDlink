@@ -36,6 +36,16 @@
 #define PUSH_FAILS_SLOW   3        // consecutive failed connects before backing off
 #define PUSH_RETRY_SLOW_MS 5000
 #define PUSH_QUICK_RETRY_MS 200    // retry after a refused connect right after subscribe
+// The beat (2026-12-09). A send that times out with NOTHING queued (EAGAIN:
+// the iPad is slow to ACK, Wi-Fi power save, FliteDeck busy) used to close the
+// push socket and reconnect. FliteDeck answered that by dropping its listener
+// and re-subscribing ~40 s later: a 40 s position gap caused by one 200 ms
+// stall (22:38:29Z, after 452 good pushes). Now a stall skips that frame on the
+// SAME socket and the next period tries again; the socket is only given up
+// after PUSH_STALL_MAX stalls in a row. A partly sent frame is finished (the
+// stream must stay well-formed) within PUSH_FINISH_MS, else closed.
+#define PUSH_STALL_MAX    8
+#define PUSH_FINISH_MS    800
 static const char *TAG = "adbp";
 
 typedef struct {
@@ -55,6 +65,7 @@ typedef struct {
     uint32_t conn_ms;       // when the current push socket connected
     uint8_t  nlog;          // connect failures logged for this subscription
     uint8_t  nrx;           // push-socket reads logged for this subscription
+    uint8_t  stalls;        // consecutive sends that queued nothing (EAGAIN)
 } sub_t;
 
 // Subscriptions and the XML work buffers (~22 KB) live in PSRAM where there is
@@ -446,15 +457,37 @@ static void push_subs(void) {
         switch (CFG->frame_delim) { case 1: delim[0]='\r'; delim[1]='\n'; dl=2; break;
                                     case 2: delim[0]='\n'; dl=1; break; case 3: delim[0]=0; dl=1; break; }
 
+        // Delimiter inside the frame: one send, so a stall never splits them.
+        if (dl && mlen + dl < (int)sizeof B->msg) { memcpy(msg + mlen, delim, dl); mlen += dl; dl = 0; }
         int w = send(su->sock, msg, mlen, 0);
-        if (w <= 0) {
-            int e = errno; char ip[16]; ip_str(su->ip, ip, sizeof ip);
-            logln("[adbp] push send to %s:%u failed: errno %d after %lu pushes, %lus connected",
-                  ip, su->port, e, (unsigned long)su->push_count,
-                  (unsigned long)((now - su->conn_ms) / 1000));
-            close(su->sock); su->sock = -1; su->was_connected = false;
+        int e = w < 0 ? errno : 0;
+        if (w > 0 && w < mlen) {             // partial: finish the frame
+            uint32_t t0 = now_ms();
+            while (w < mlen && now_ms() - t0 < PUSH_FINISH_MS) {
+                int k = send(su->sock, msg + w, mlen - w, 0);
+                if (k > 0) w += k;
+                else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { e = errno; break; }
+            }
+            if (w < mlen && !e) e = EAGAIN;
         }
-        else { if (dl) send(su->sock, delim, dl, 0); su->push_count++; s_push_seq++; su->last_ok_ms = now; }
+        char ip[16]; ip_str(su->ip, ip, sizeof ip);
+        if (w == mlen) {
+            if (dl) send(su->sock, delim, dl, 0);
+            if (su->stalls) logln("[adbp] push to %s:%u flowing again after %u skipped frame(s)",
+                                  ip, su->port, su->stalls);
+            su->stalls = 0;
+            su->push_count++; s_push_seq++; su->last_ok_ms = now;
+        } else if (w < 0 && (e == EAGAIN || e == EWOULDBLOCK) && ++su->stalls < PUSH_STALL_MAX) {
+            // Nothing queued: keep the socket, skip this beat (see PUSH_STALL_MAX).
+            if (su->stalls == 1)
+                logln("[adbp] push to %s:%u stalled (EFB not ACKing), skipping a frame, keeping the socket",
+                      ip, su->port);
+        } else {
+            logln("[adbp] push send to %s:%u failed: errno %d (%d/%d B, %u stalls) after %lu pushes, %lus connected",
+                  ip, su->port, e, w < 0 ? 0 : w, mlen, su->stalls, (unsigned long)su->push_count,
+                  (unsigned long)((now - su->conn_ms) / 1000));
+            close(su->sock); su->sock = -1; su->was_connected = false; su->stalls = 0;
+        }
 
         // Periodic cadence on a fixed grid: stepping from the scheduled slot,
         // not from 'now', keeps the mean at exactly period_ms (from 'now' every

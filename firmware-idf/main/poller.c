@@ -260,7 +260,11 @@ static bool http_client_ensure(void) {
     if (s_http) return true;
     esp_http_client_config_t c = {
         .url = poll_url(), .event_handler = http_evt, .user_data = &s_fetch,
-        .timeout_ms = 8000,
+        // 4 s (was 8 s): with keep-alive the server is a few hundred ms away
+        // even on a weak link, and lwIP retransmits a lost segment within
+        // ~1 s, so 4 s still covers two retransmits. A dead request then costs
+        // 4 s of feed, not 8, before the quick retry below.
+        .timeout_ms = 4000,
         .skip_cert_common_name_check = true,   // mirror v9 setInsecure() for the HTTPS Viasat endpoint
         .crt_bundle_attach = NULL,
         .disable_auto_redirect = true,         // v9 does not follow redirects
@@ -334,12 +338,17 @@ static void push_service_hint(const char *body) {
 // Backoff caps at 30 s: well inside the 5-minute DR hold, so the EFB keeps a
 // dead-reckoned position throughout, and slow enough to let TIME_WAIT drain.
 #define POLL_BACKOFF_MAX_MS 30000
+#define POLL_QUICK_RETRIES  2
 
 static uint32_t poll_interval_ms(void) {
     uint32_t base = CFG->poll_ms ? CFG->poll_ms : 1000;
-    if (!s_fail_streak) return base;
-    // 2s, 4s, 8s, 16s, 30s... (streak 1 -> 2x base, doubling, then clamped)
-    uint32_t mult = 1u << (s_fail_streak < 5 ? s_fail_streak : 5);
+    // The first POLL_QUICK_RETRIES failures retry at the normal cadence: on a
+    // weak cabin link most failures are one lost packet, and backing off at
+    // once turned each into 2+ s of extra gap. Only a real outage backs off
+    // (the socket-churn guard above): 2 s, 4 s, 8 s, 16 s, 30 s.
+    if (s_fail_streak <= POLL_QUICK_RETRIES) return base;
+    uint32_t k = s_fail_streak - POLL_QUICK_RETRIES;
+    uint32_t mult = 1u << (k < 5 ? k : 5);
     uint32_t iv = base * mult;
     return iv > POLL_BACKOFF_MAX_MS ? POLL_BACKOFF_MAX_MS : iv;
 }
